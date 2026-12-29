@@ -1,0 +1,889 @@
+--========================================
+-- KHALID MEIMEI V2 - ROBLOX STUDIO
+-- PC + MOBILE
+-- LocalScript
+--========================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+local settings = {
+    rainbow = false,
+    box = false,
+    names = false,
+    health = false,
+    lock = false,
+    lockHead = false,
+    fly = false
+}
+
+local visuals = {}
+local hue = 0
+local target = nil
+local headTarget = nil
+
+-- FLY STATE
+local flySpeed = 120
+local minFlySpeed = 20
+local maxFlySpeed = 300
+local flyBV = nil
+local flyBG = nil
+
+--========================================
+-- TEAM CHECK
+--========================================
+
+local function isTeammate(other)
+    if not other or other == player then
+        return true
+    end
+
+    if player.Team and other.Team then
+        return player.Team == other.Team
+    end
+
+    if player.Neutral == false and other.Neutral == false then
+        return player.TeamColor == other.TeamColor
+    end
+
+    return false
+end
+
+--========================================
+-- VISIBILITY CHECK (WALL / RAYCAST)
+--========================================
+
+local function isTargetVisible(origin, part, targetCharacter)
+    if not part or not part:IsA("BasePart") then
+        return false
+    end
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.IgnoreWater = true
+
+    local filter = {}
+    if player.Character then
+        table.insert(filter, player.Character)
+    end
+    params.FilterDescendantsInstances = filter
+
+    local currentOrigin = origin
+    local remaining = part.Position - currentOrigin
+    local maxIterations = 8
+
+    for _ = 1, maxIterations do
+        local dist = remaining.Magnitude
+        if dist <= 0.01 then
+            return true
+        end
+
+        local result = workspace:Raycast(currentOrigin, remaining, params)
+        if not result then
+            return true
+        end
+
+        local hitInstance = result.Instance
+        if hitInstance and targetCharacter and hitInstance:IsDescendantOf(targetCharacter) then
+            return true
+        end
+
+        if hitInstance and hitInstance:IsA("BasePart")
+            and (not hitInstance.CanCollide or hitInstance.LocalTransparencyModifier >= 0.9) then
+            table.insert(filter, hitInstance)
+            params.FilterDescendantsInstances = filter
+            currentOrigin = result.Position + remaining.Unit * 0.05
+            remaining = part.Position - currentOrigin
+        else
+            return false
+        end
+    end
+
+    return false
+end
+
+--========================================
+-- INTERFACE
+--========================================
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "KhalidMeiMei"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(250, 462)
+frame.Position = UDim2.new(0, 25, 0.25, 0)
+frame.BackgroundColor3 = Color3.fromRGB(13, 23, 48)
+frame.Active = true
+frame.Parent = gui
+
+Instance.new("UICorner", frame).CornerRadius =
+    UDim.new(0, 12)
+
+local outline = Instance.new("UIStroke")
+outline.Color = Color3.fromRGB(40, 130, 255)
+outline.Thickness = 2
+outline.Parent = frame
+
+-- TITLE
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -45, 0, 40)
+title.BackgroundTransparency = 1
+title.Text = "KHALID MEIMEI"
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 18
+title.Parent = frame
+
+-- CLOSE
+
+local close = Instance.new("TextButton")
+close.Size = UDim2.fromOffset(35, 35)
+close.Position = UDim2.new(1, -38, 0, 3)
+close.Text = "X"
+close.TextColor3 = Color3.new(1, 1, 1)
+close.BackgroundColor3 = Color3.fromRGB(170, 45, 55)
+close.Font = Enum.Font.GothamBold
+close.Parent = frame
+
+local reopen = Instance.new("TextButton")
+reopen.Size = UDim2.fromOffset(115, 38)
+reopen.Position = UDim2.new(0, 15, 0, 15)
+reopen.Text = "OPEN HUB"
+reopen.TextColor3 = Color3.new(1, 1, 1)
+reopen.BackgroundColor3 = Color3.fromRGB(25, 90, 180)
+reopen.Font = Enum.Font.GothamBold
+reopen.Visible = false
+reopen.Parent = gui
+
+close.Activated:Connect(function()
+    frame.Visible = false
+    reopen.Visible = true
+end)
+
+reopen.Activated:Connect(function()
+    frame.Visible = true
+    reopen.Visible = false
+end)
+
+--========================================
+-- DRAG PC + MOBILE
+--========================================
+
+local dragging = false
+local sliding = false
+local dragStart
+local startPosition
+
+frame.InputBegan:Connect(function(input)
+    if sliding then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = true
+        dragStart = input.Position
+        startPosition = frame.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and not sliding and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        local delta = input.Position - dragStart
+
+        frame.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+        sliding = false
+    end
+end)
+
+--========================================
+-- FLY HELPERS
+--========================================
+
+local function stopFly()
+    if flyBV then
+        flyBV:Destroy()
+        flyBV = nil
+    end
+    if flyBG then
+        flyBG:Destroy()
+        flyBG = nil
+    end
+    local character = player.Character
+    if character then
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            humanoid.PlatformStand = false
+        end
+    end
+end
+
+--========================================
+-- BUTTONS
+--========================================
+
+local buttons = {}
+
+local options = {
+    {"RAINBOW ESP", "rainbow"},
+    {"BOX ESP", "box"},
+    {"NAME ESP", "names"},
+    {"HEALTH ESP", "health"},
+    {"LOCK ON", "lock"},
+    {"LOCK HEAD", "lockHead"},
+    {"FLY", "fly"}
+}
+
+local function setOptionState(key, enabled)
+    settings[key] = enabled
+
+    local label = "OPTION"
+    for _, opt in ipairs(options) do
+        if opt[2] == key then
+            label = opt[1]
+            break
+        end
+    end
+
+    local button = buttons[key]
+    if button then
+        button.Text = label .. (enabled and " : ON" or " : OFF")
+        button.BackgroundColor3 = enabled
+            and Color3.fromRGB(20, 145, 95)
+            or Color3.fromRGB(35, 65, 110)
+    end
+
+    if key == "lock" then
+        target = nil
+    elseif key == "lockHead" then
+        headTarget = nil
+    elseif key == "fly" and not enabled then
+        stopFly()
+    end
+end
+
+for i, option in ipairs(options) do
+    local button = Instance.new("TextButton")
+
+    button.Size = UDim2.new(1, -24, 0, 38)
+    button.Position = UDim2.new(0, 12, 0, 48 + (i - 1) * 47)
+    button.BackgroundColor3 = Color3.fromRGB(35, 65, 110)
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.Font = Enum.Font.GothamBold
+    button.TextSize = 14
+    button.Text = option[1] .. " : OFF"
+    button.Parent = frame
+
+    Instance.new("UICorner", button).CornerRadius =
+        UDim.new(0, 7)
+
+    local key = option[2]
+    buttons[key] = button
+
+    button.Activated:Connect(function()
+        setOptionState(key, not settings[key])
+    end)
+end
+
+--========================================
+-- FLY SPEED SLIDER
+--========================================
+
+local speedLabel = Instance.new("TextLabel")
+speedLabel.Size = UDim2.new(1, -24, 0, 20)
+speedLabel.Position = UDim2.new(0, 12, 0, 382)
+speedLabel.BackgroundTransparency = 1
+speedLabel.Text = "FLY SPEED : " .. tostring(flySpeed)
+speedLabel.TextColor3 = Color3.new(1, 1, 1)
+speedLabel.Font = Enum.Font.GothamBold
+speedLabel.TextSize = 13
+speedLabel.Parent = frame
+
+local sliderTrack = Instance.new("Frame")
+sliderTrack.Size = UDim2.new(1, -24, 0, 18)
+sliderTrack.Position = UDim2.new(0, 12, 0, 408)
+sliderTrack.BackgroundColor3 = Color3.fromRGB(35, 65, 110)
+sliderTrack.Parent = frame
+Instance.new("UICorner", sliderTrack).CornerRadius = UDim.new(0, 9)
+
+local sliderFill = Instance.new("Frame")
+sliderFill.Size = UDim2.new(
+    (flySpeed - minFlySpeed) / (maxFlySpeed - minFlySpeed),
+    0,
+    1,
+    0
+)
+sliderFill.BackgroundColor3 = Color3.fromRGB(40, 130, 255)
+sliderFill.Parent = sliderTrack
+Instance.new("UICorner", sliderFill).CornerRadius = UDim.new(0, 9)
+
+local sliderKnob = Instance.new("Frame")
+sliderKnob.Size = UDim2.fromOffset(22, 24)
+sliderKnob.AnchorPoint = Vector2.new(0.5, 0.5)
+sliderKnob.Position = UDim2.new(
+    (flySpeed - minFlySpeed) / (maxFlySpeed - minFlySpeed),
+    0,
+    0.5,
+    0
+)
+sliderKnob.BackgroundColor3 = Color3.new(1, 1, 1)
+sliderKnob.Parent = sliderTrack
+Instance.new("UICorner", sliderKnob).CornerRadius = UDim.new(1, 0)
+
+local function updateFlySpeedFromX(posX)
+    local absPos = sliderTrack.AbsolutePosition.X
+    local absSize = math.max(sliderTrack.AbsoluteSize.X, 1)
+    local ratio = math.clamp((posX - absPos) / absSize, 0, 1)
+
+    local value = math.floor((minFlySpeed + ratio * (maxFlySpeed - minFlySpeed)) + 0.5)
+    flySpeed = value
+
+    local clampedRatio = (flySpeed - minFlySpeed) / (maxFlySpeed - minFlySpeed)
+    sliderFill.Size = UDim2.new(clampedRatio, 0, 1, 0)
+    sliderKnob.Position = UDim2.new(clampedRatio, 0, 0.5, 0)
+    speedLabel.Text = "FLY SPEED : " .. tostring(flySpeed)
+end
+
+sliderTrack.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        sliding = true
+        dragging = false
+        updateFlySpeedFromX(input.Position.X)
+    end
+end)
+
+sliderKnob.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        sliding = true
+        dragging = false
+        updateFlySpeedFromX(input.Position.X)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if sliding and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        updateFlySpeedFromX(input.Position.X)
+    end
+end)
+
+--========================================
+-- REMOVE VISUALS
+--========================================
+
+local function removeVisuals(other)
+    local data = visuals[other]
+
+    if data then
+        for _, object in pairs(data) do
+            if typeof(object) == "Instance" then
+                object:Destroy()
+            end
+        end
+
+        visuals[other] = nil
+    end
+end
+
+--========================================
+-- CREATE PLAYER VISUALS
+--========================================
+
+local function createVisuals(other)
+
+    if other == player then return end
+
+    local character = other.Character
+
+    if not character then
+        removeVisuals(other)
+        return
+    end
+
+    local torso = character:FindFirstChild("UpperTorso")
+        or character:FindFirstChild("Torso")
+        or character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local root = character:FindFirstChild("HumanoidRootPart")
+
+    if not torso or not humanoid or not root then
+        return
+    end
+
+    if not visuals[other] then
+        visuals[other] = {}
+    end
+
+    local data = visuals[other]
+
+    -- RAINBOW ESP
+
+    if settings.rainbow then
+
+        if not data.highlight
+            or data.highlight.Adornee ~= character then
+
+            if data.highlight then
+                data.highlight:Destroy()
+            end
+
+            local highlight = Instance.new("Highlight")
+            highlight.Adornee = character
+            highlight.Parent = character
+
+            data.highlight = highlight
+        end
+
+        data.highlight.Enabled = true
+        data.highlight.FillTransparency = 0.65
+        data.highlight.OutlineTransparency = 0
+        data.highlight.FillColor = Color3.fromHSV(hue, 1, 1)
+        data.highlight.OutlineColor = Color3.fromHSV(hue, 1, 1)
+
+    elseif data.highlight then
+        data.highlight:Destroy()
+        data.highlight = nil
+    end
+
+    -- BOX ESP (2D RECTANGLE)
+
+    if settings.box then
+
+        if not data.box or data.box.Adornee ~= root then
+
+            if data.box then
+                data.box:Destroy()
+            end
+
+            local billboard = Instance.new("BillboardGui")
+            billboard.Name = "PlayerBoxESP"
+            billboard.Adornee = root
+            billboard.Size = UDim2.fromOffset(75, 110)
+            billboard.StudsOffset = Vector3.new(0, 0.5, 0)
+            billboard.AlwaysOnTop = true
+            billboard.Parent = player.PlayerGui
+
+            local border = Instance.new("Frame")
+            border.Size = UDim2.fromScale(1, 1)
+            border.BackgroundTransparency = 1
+            border.Parent = billboard
+
+            local stroke = Instance.new("UIStroke")
+            stroke.Color = Color3.fromRGB(0, 170, 255)
+            stroke.Thickness = 2
+            stroke.Parent = border
+
+            data.box = billboard
+            data.boxStroke = stroke
+        end
+
+        data.box.Enabled = true
+        data.boxStroke.Color = settings.rainbow
+            and Color3.fromHSV(hue, 1, 1)
+            or Color3.fromRGB(0, 170, 255)
+
+    elseif data.box then
+        data.box:Destroy()
+        data.box = nil
+        data.boxStroke = nil
+    end
+
+    -- NAME + HEALTH ESP
+
+    if settings.names or settings.health then
+
+        if not data.info or data.info.Adornee ~= torso then
+
+            if data.info then
+                data.info:Destroy()
+            end
+
+            local billboard = Instance.new("BillboardGui")
+            billboard.Name = "PlayerInfo"
+            billboard.Adornee = torso
+            billboard.Size = UDim2.fromOffset(130, 55)
+            billboard.StudsOffset = Vector3.new(0, 2.7, 0)
+            billboard.AlwaysOnTop = true
+            billboard.Parent = player.PlayerGui
+
+            local nameLabel = Instance.new("TextLabel")
+            nameLabel.Name = "PlayerName"
+            nameLabel.Size = UDim2.new(1, 0, 0, 22)
+            nameLabel.BackgroundTransparency = 1
+            nameLabel.TextColor3 = Color3.new(1, 1, 1)
+            nameLabel.TextStrokeTransparency = 0
+            nameLabel.Font = Enum.Font.GothamBold
+            nameLabel.TextSize = 13
+            nameLabel.Parent = billboard
+
+            local healthBack = Instance.new("Frame")
+            healthBack.Name = "HealthBack"
+            healthBack.Size = UDim2.new(0.85, 0, 0, 7)
+            healthBack.Position = UDim2.new(0.075, 0, 0, 27)
+            healthBack.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+            healthBack.Parent = billboard
+
+            local healthFill = Instance.new("Frame")
+            healthFill.Name = "HealthFill"
+            healthFill.BackgroundColor3 = Color3.fromRGB(30, 220, 90)
+            healthFill.Size = UDim2.new(1, 0, 1, 0)
+            healthFill.Parent = healthBack
+
+            data.info = billboard
+        end
+
+        local info = data.info
+
+        info.PlayerName.Visible = settings.names
+        info.PlayerName.Text = other.DisplayName
+
+        info.HealthBack.Visible = settings.health
+
+        local percentage = math.clamp(
+            humanoid.Health / math.max(humanoid.MaxHealth, 1),
+            0, 1
+        )
+
+        info.HealthBack.HealthFill.Size =
+            UDim2.new(percentage, 0, 1, 0)
+
+    elseif data.info then
+        data.info:Destroy()
+        data.info = nil
+    end
+end
+
+--========================================
+-- LOCK ON (INSTANT TORSO + VISIBILITY + ENEMY ONLY)
+--========================================
+
+local function getClosestTarget()
+
+    camera = workspace.CurrentCamera
+
+    if not camera then return nil end
+
+    local closest = nil
+    local shortestSq = 450 * 450
+    local center = camera.ViewportSize * 0.5
+    local cx, cy = center.X, center.Y
+    local origin = camera.CFrame.Position
+
+    for _, other in ipairs(Players:GetPlayers()) do
+
+        if other ~= player and not isTeammate(other) and other.Character then
+
+            local torso = other.Character:FindFirstChild("UpperTorso")
+                or other.Character:FindFirstChild("Torso")
+                or other.Character:FindFirstChild("HumanoidRootPart")
+
+            local humanoid = other.Character:FindFirstChildOfClass("Humanoid")
+
+            if torso and humanoid and humanoid.Health > 0 then
+
+                local pos, visible =
+                    camera:WorldToViewportPoint(torso.Position)
+
+                if visible then
+
+                    local dx = pos.X - cx
+                    local dy = pos.Y - cy
+                    local distSq = dx * dx + dy * dy
+
+                    if distSq < shortestSq
+                        and isTargetVisible(origin, torso, other.Character) then
+                        shortestSq = distSq
+                        closest = torso
+                    end
+                end
+            end
+        end
+    end
+
+    return closest
+end
+
+local function toggleLock()
+    setOptionState("lock", not settings.lock)
+end
+
+-- PC: F KEY
+
+UserInputService.InputBegan:Connect(function(input, processed)
+
+    if not processed and input.KeyCode == Enum.KeyCode.F then
+        toggleLock()
+    end
+end)
+
+--========================================
+-- MAIN LOOP
+--========================================
+
+RunService:BindToRenderStep(
+    "KhalidMeiMeiVisuals",
+    Enum.RenderPriority.Camera.Value + 1,
+    function()
+
+        hue = (hue + 0.003) % 1
+
+        camera = workspace.CurrentCamera
+
+        for _, other in ipairs(Players:GetPlayers()) do
+            if other ~= player then
+                createVisuals(other)
+            end
+        end
+
+        if settings.lock and camera then
+
+            target = getClosestTarget()
+
+            if target then
+                camera.CFrame = CFrame.lookAt(
+                    camera.CFrame.Position,
+                    target.Position
+                )
+            end
+
+        else
+            target = nil
+        end
+    end
+)
+
+--========================================
+-- PLAYER CLEANUP
+--========================================
+
+Players.PlayerRemoving:Connect(function(other)
+    removeVisuals(other)
+
+    if target and other.Character
+        and target:IsDescendantOf(other.Character) then
+        target = nil
+    end
+
+    if headTarget and other.Character
+        and headTarget:IsDescendantOf(other.Character) then
+        headTarget = nil
+    end
+end)
+
+local function hookTeamReset(other)
+    other:GetPropertyChangedSignal("Team"):Connect(function()
+        target = nil
+        headTarget = nil
+    end)
+    other:GetPropertyChangedSignal("TeamColor"):Connect(function()
+        target = nil
+        headTarget = nil
+    end)
+end
+
+for _, other in ipairs(Players:GetPlayers()) do
+    hookTeamReset(other)
+end
+Players.PlayerAdded:Connect(hookTeamReset)
+
+-- CLEANUP WHEN SCRIPT IS REMOVED
+
+script.Destroying:Connect(function()
+    RunService:UnbindFromRenderStep("KhalidMeiMeiVisuals")
+    stopFly()
+
+    for other in pairs(visuals) do
+        removeVisuals(other)
+    end
+end)
+
+--========================================
+-- LOCK HEAD (KEY: Z, INSTANT + VISIBILITY + ENEMY ONLY)
+--========================================
+
+local function getClosestHeadTarget()
+    camera = workspace.CurrentCamera
+    if not camera then return nil end
+
+    local closest = nil
+    local shortestSq = 450 * 450
+    local center = camera.ViewportSize * 0.5
+    local cx, cy = center.X, center.Y
+    local origin = camera.CFrame.Position
+
+    for _, other in ipairs(Players:GetPlayers()) do
+        if other ~= player and not isTeammate(other) and other.Character then
+            local head = other.Character:FindFirstChild("Head")
+            local humanoid = other.Character:FindFirstChildOfClass("Humanoid")
+
+            if head and humanoid and humanoid.Health > 0 then
+                local pos, visible = camera:WorldToViewportPoint(head.Position)
+                if visible then
+                    local dx = pos.X - cx
+                    local dy = pos.Y - cy
+                    local distSq = dx * dx + dy * dy
+                    if distSq < shortestSq
+                        and isTargetVisible(origin, head, other.Character) then
+                        shortestSq = distSq
+                        closest = head
+                    end
+                end
+            end
+        end
+    end
+
+    return closest
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if not processed and input.KeyCode == Enum.KeyCode.Z then
+        setOptionState("lockHead", not settings.lockHead)
+    end
+end)
+
+RunService:BindToRenderStep(
+    "KhalidMeiMeiHeadLock",
+    Enum.RenderPriority.Camera.Value + 2,
+    function()
+        camera = workspace.CurrentCamera
+        if not settings.lockHead or not camera then
+            headTarget = nil
+            return
+        end
+
+        headTarget = getClosestHeadTarget()
+
+        if headTarget then
+            camera.CFrame = CFrame.lookAt(camera.CFrame.Position, headTarget.Position)
+        end
+    end
+)
+
+script.Destroying:Connect(function()
+    RunService:UnbindFromRenderStep("KhalidMeiMeiHeadLock")
+end)
+
+--========================================
+-- RAINBOW ESP (KEY: NUMPAD 3)
+--========================================
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if not processed and input.KeyCode == Enum.KeyCode.KeypadThree then
+        setOptionState("rainbow", not settings.rainbow)
+    end
+end)
+
+--========================================
+-- FLY (KEY: NUMPAD 1)
+--========================================
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if not processed and input.KeyCode == Enum.KeyCode.KeypadOne then
+        setOptionState("fly", not settings.fly)
+    end
+end)
+
+RunService:BindToRenderStep(
+    "KhalidMeiMeiFly",
+    Enum.RenderPriority.Camera.Value + 3,
+    function()
+        if not settings.fly then
+            return
+        end
+
+        camera = workspace.CurrentCamera
+        local character = player.Character
+        if not camera or not character then
+            stopFly()
+            return
+        end
+
+        local root = character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        if not root or not humanoid then
+            return
+        end
+
+        if not flyBV or flyBV.Parent ~= root then
+            if flyBV then flyBV:Destroy() end
+            flyBV = Instance.new("BodyVelocity")
+            flyBV.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+            flyBV.Velocity = Vector3.zero
+            flyBV.Parent = root
+        end
+
+        if not flyBG or flyBG.Parent ~= root then
+            if flyBG then flyBG:Destroy() end
+            flyBG = Instance.new("BodyGyro")
+            flyBG.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+            flyBG.P = 9e4
+            flyBG.CFrame = camera.CFrame
+            flyBG.Parent = root
+        end
+
+        humanoid.PlatformStand = true
+
+        local moveDir = Vector3.zero
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+            moveDir += camera.CFrame.LookVector
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+            moveDir -= camera.CFrame.LookVector
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+            moveDir += camera.CFrame.RightVector
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+            moveDir -= camera.CFrame.RightVector
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+            moveDir += Vector3.new(0, 1, 0)
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+            or UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then
+            moveDir -= Vector3.new(0, 1, 0)
+        end
+
+        if moveDir.Magnitude > 0 then
+            moveDir = moveDir.Unit * flySpeed
+        end
+
+        flyBV.Velocity = moveDir
+        flyBG.CFrame = camera.CFrame
+    end
+)
+
+script.Destroying:Connect(function()
+    RunService:UnbindFromRenderStep("KhalidMeiMeiFly")
+    stopFly()
+end)
+
+player.CharacterAdded:Connect(function()
+    stopFly()
+end)
+
+print("KHALID MEIMEI V2 LOADED!")
